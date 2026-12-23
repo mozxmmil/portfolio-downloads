@@ -1,7 +1,6 @@
 name: Verify Windows downloads
 on: workflow_dispatch
-permissions:
-  contents: read
+permissions: {}
 jobs:
   windows:
     runs-on: windows-latest
@@ -9,19 +8,19 @@ jobs:
     steps:
       - name: Verify exact release assets
         id: downloads
-        env:
-          GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          function Get-VerifiedRelease([string]$id, [string]$path, [string]$sha) {
-            $url = "https://api.github.com/repos/mozxmmil/portfolio-downloads/releases/assets/$id"
-            Invoke-WebRequest $url -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = "application/octet-stream" } -OutFile $path
+          function Get-VerifiedRelease([string]$asset, [string]$path, [string]$sha) {
+            $url = "https://github.com/mozxmmil/portfolio-downloads/releases/download/$asset"
+            Invoke-WebRequest $url -OutFile $path
+            Invoke-WebRequest "$url.sha256.txt" -OutFile "$path.sha256.txt"
+            if ((Get-Content "$path.sha256.txt" -Raw).Trim() -ne "$sha  $($asset.Split('/')[-1])") { throw 'Unexpected checksum file' }
             if ((Get-FileHash -LiteralPath $path).Hash -ne $sha) { throw "Wrong SHA-256 for $path" }
             Write-Host "Verified $path $sha"
           }
-          Get-VerifiedRelease '925995887' 'phone.zip' '2f092ecbd586cd70579573bc93feb1911d241e264b4f2406a97b02299cc322f5'
-          Get-VerifiedRelease '926006018' 'setup.exe' '94417e74ecd1018d4a39ad194e39feaefcac57c3dd3720ee5882612ed9733732'
+          Get-VerifiedRelease 'phone-screen-share-v1.1.0/Phone-Screen-Share-1.1.0-x64.zip' 'phone.zip' '2f092ecbd586cd70579573bc93feb1911d241e264b4f2406a97b02299cc322f5'
+          Get-VerifiedRelease 'clipper-v0.1.2/Clipper-Setup-0.1.2.exe' 'setup.exe' '94417e74ecd1018d4a39ad194e39feaefcac57c3dd3720ee5882612ed9733732'
       - name: Install, run and uninstall Clipper
         shell: pwsh
         run: |
