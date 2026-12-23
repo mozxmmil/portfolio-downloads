@@ -1,13 +1,15 @@
 name: Verify Windows downloads
 on: workflow_dispatch
 permissions:
-  contents: read
+  contents: write # Temporary draft access. No checkout and no write operations.
 jobs:
   windows:
+    if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
       - name: Verify exact release assets
+        id: downloads
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
@@ -49,7 +51,7 @@ jobs:
           $uninstall = Start-Process "$base\unins000.exe" -ArgumentList '/VERYSILENT','/NORESTART','/SUPPRESSMSGBOXES' -WindowStyle Hidden -Wait -PassThru
           if ($uninstall.ExitCode -or (Test-Path "$base\clipper.exe")) { throw 'Uninstall failed' }
       - name: Open Phone Screen Share and start its AirPlay receiver
-        if: success() || failure()
+        if: always() && steps.downloads.outcome == 'success'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
