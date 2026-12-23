@@ -1,0 +1,80 @@
+name: Verify Windows downloads
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - name: Verify exact release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Get-VerifiedRelease([string]$id, [string]$path, [string]$sha) {
+            $url = "https://api.github.com/repos/mozxmmil/portfolio-downloads/releases/assets/$id"
+            Invoke-WebRequest $url -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = "application/octet-stream" } -OutFile $path
+            if ((Get-FileHash -LiteralPath $path).Hash -ne $sha) { throw "Wrong SHA-256 for $path" }
+            Write-Host "Verified $path $sha"
+          }
+          Get-VerifiedRelease '925995887' 'phone.zip' '2f092ecbd586cd70579573bc93feb1911d241e264b4f2406a97b02299cc322f5'
+          Get-VerifiedRelease '926006018' 'setup.exe' '94417e74ecd1018d4a39ad194e39feaefcac57c3dd3720ee5882612ed9733732'
+      - name: Install, run and uninstall Clipper
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = Join-Path $env:LOCALAPPDATA 'Programs\Clipper'
+          $argsList = '/VERYSILENT','/NORESTART','/SUPPRESSMSGBOXES','/TASKS=!components'
+          $setup = Start-Process "$pwd\setup.exe" -ArgumentList $argsList -WindowStyle Hidden -PassThru -Wait
+          if ($setup.ExitCode) { throw "Setup error $($setup.ExitCode)" }
+          Set-Location $base
+          $styles = & .\clipper.exe --list-caption-styles
+          if ($LASTEXITCODE -or !$styles) { throw 'No styles' }
+          $components = & .\clipper.exe --check-components --json
+          if ($LASTEXITCODE -notin 0,2 -or !($components | ConvertFrom-Json)) { throw 'Component check failed' }
+          $global:LASTEXITCODE = 0
+          & .\install-components.cmd /dryrun /nopause
+          if ($LASTEXITCODE) { throw 'Dry run failed' }
+          $ui = Start-Process .\clipper-ui.exe -WindowStyle Hidden -PassThru
+          try {
+            Start-Sleep 7
+            if ($ui.HasExited) { throw "Clipper quit early $($ui.ExitCode)" }
+            if (!(Get-Process msedgewebview2 -ErrorAction SilentlyContinue)) { throw 'No WebView2 runtime' }
+          } finally {
+            if (!$ui.HasExited) { $ui.Kill($true); $ui.WaitForExit() }
+          }
+          Set-Location $env:RUNNER_TEMP
+          $uninstall = Start-Process "$base\unins000.exe" -ArgumentList '/VERYSILENT','/NORESTART','/SUPPRESSMSGBOXES' -WindowStyle Hidden -Wait -PassThru
+          if ($uninstall.ExitCode -or (Test-Path "$base\clipper.exe")) { throw 'Uninstall failed' }
+      - name: Open Phone Screen Share and start its AirPlay receiver
+        if: success() || failure()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          tar -xf phone.zip
+          if ($LASTEXITCODE) { throw 'Archive error' }
+          $ui = Start-Process '.\Phone Screen Share.exe' -WindowStyle Hidden -PassThru
+          try {
+            Start-Sleep 6
+            if ($ui.HasExited) { throw 'Electron exited early' }
+          } finally {
+            if (!$ui.HasExited) { $ui.Kill($true); $ui.WaitForExit() }
+          }
+          Set-Location 'resources\engine'
+          $env:PATH = "$pwd;$env:PATH"
+          $env:GST_PLUGIN_PATH = "$pwd\lib\gstreamer-1.0"
+          $env:GST_PLUGIN_SYSTEM_PATH = $env:GST_PLUGIN_PATH
+          $env:GST_PLUGIN_SCANNER = "$pwd\libexec\gstreamer-1.0\gst-plugin-scanner.exe"
+          & .\uxplay.exe -v
+          if ($LASTEXITCODE) { throw 'UxPlay failed to launch' }
+          $p = Start-Process .\uxplay.exe -ArgumentList '-n ReleaseTest -nh -vs d3d11videosink -pw' -WindowStyle Hidden -PassThru -RedirectStandardOutput out.log -RedirectStandardError err.log
+          try {
+            Start-Sleep 12
+            if ($p.HasExited) { Get-Content out.log,err.log; throw "Receiver quit early $($p.ExitCode)" }
+            $listeners = Get-NetTCPConnection -OwningProcess $p.Id -State Listen
+            if (!$listeners) { throw 'Receiver did not open a listening socket' }
+          } finally {
+            if (!$p.HasExited) { $p.Kill($true); $p.WaitForExit() }
+          }
